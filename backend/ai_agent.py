@@ -56,7 +56,7 @@ def run_ai_analysis(news_items):
         try:
             print(f"Running Stage 1: Selecting 45 candidate IDs... (Attempt {attempt+1})")
             response1 = client.models.generate_content(
-                model='gemini-2.5-flash',
+                model='gemini-3.5-flash',
                 contents=[stage1_prompt, json.dumps(minimal_inputs, ensure_ascii=False)],
                 config={
                     'response_mime_type': 'application/json',
@@ -121,7 +121,7 @@ def run_ai_analysis(news_items):
         try:
             print(f"Running Stage 2: Verifying and summarizing 30 items... (Attempt {attempt+1})")
             response2 = client.models.generate_content(
-                model='gemini-2.5-flash',
+                model='gemini-3.5-flash',
                 contents=[stage2_prompt, json.dumps(stage2_inputs, ensure_ascii=False)],
                 config={
                     'response_mime_type': 'application/json',
