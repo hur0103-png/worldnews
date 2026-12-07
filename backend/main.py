@@ -35,15 +35,24 @@ from datetime import datetime
 
 @app.on_event("startup")
 def on_startup():
-    database.init_db()
-    scheduler.start_scheduler()
+    try:
+        database.init_db()
+    except Exception as e:
+        print(f"[STARTUP WARNING] init_db failed: {e}")
+    try:
+        scheduler.start_scheduler()
+    except Exception as e:
+        print(f"[STARTUP WARNING] start_scheduler failed: {e}")
     
     # Auto-fetch on startup if no news exists for today
-    today_str = datetime.now().strftime('%Y-%m-%d')
-    today_news = database.get_news_by_date(today_str)
-    if not today_news:
-        print(f"[{datetime.now()}] No news found for today ({today_str}). Starting automatic catch-up fetch...")
-        threading.Thread(target=scheduler.run_news_pipeline).start()
+    try:
+        today_str = datetime.now().strftime('%Y-%m-%d')
+        today_news = database.get_news_by_date(today_str)
+        if not today_news:
+            print(f"[{datetime.now()}] No news found for today ({today_str}). Starting automatic catch-up fetch...")
+            threading.Thread(target=scheduler.run_news_pipeline).start()
+    except Exception as e:
+        print(f"[STARTUP WARNING] catch-up check failed: {e}")
 
 
 @app.get("/api/news")
@@ -57,6 +66,10 @@ def get_news(date: str):
 def get_available_dates():
     dates = database.get_available_dates()
     return {"status": "success", "data": dates}
+
+@app.get("/api/health")
+def health_check():
+    return {"status": "ok"}
 
 @app.get("/api/progress")
 def get_progress():
