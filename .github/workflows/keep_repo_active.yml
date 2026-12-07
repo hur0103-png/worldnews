@@ -1,0 +1,23 @@
+name: Keep Repository Active
+
+on:
+  schedule:
+    - cron: '0 0 1,15 * *' # 매월 1일, 15일 00:00 UTC (60일 무활동 정지 방지)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  keep-active:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Create empty keep-active commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git commit --allow-empty -m "chore: keep repository active [skip ci]"
+          git push
