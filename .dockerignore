@@ -1,0 +1,10 @@
+.git
+.github
+.agents
+**/__pycache__
+**/*.pyc
+backend/venv
+backend/.env
+backend/*.db
+backend/*.txt
+!backend/requirements.txt
