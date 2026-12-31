@@ -2,18 +2,28 @@
 import json
 import time
 import progress
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
+
+KST = timezone(timedelta(hours=9))
 from google import genai
 
-def run_ai_analysis(news_items):
+def run_ai_analysis(news_items, existing_titles=None, target_count=30):
     api_key = os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")
     if not api_key:
         print("GOOGLE_API_KEY not set. Using dummy data for testing.")
         return []
         
     client = genai.Client(api_key=api_key)
-    current_year = datetime.now().year
-    today_str = datetime.now().strftime("%Y-%m-%d")
+    now = datetime.now(KST)
+    current_year = now.year
+    today_str = now.strftime("%Y-%m-%d")
+    if not news_items:
+        return []
+    candidate_limit = min(45, target_count + 15)
+    dedup_block = ""
+    if existing_titles:
+        joined_titles = "\n".join(f"- {t}" for t in existing_titles[:60])
+        dedup_block = f"\n    ALREADY COLLECTED TODAY (CRITICAL - DO NOT select any news covering the same event or topic as these):\n{joined_titles}\n"
     max_retries = 3
     
     # STAGE 1: Minimal Inputs (No summary)
@@ -28,7 +38,7 @@ def run_ai_analysis(news_items):
     
     CRITICAL RULES:
     1. Deduplicate: Many headlines cover the same event. Select only the best one.
-    2. Select UP TO 45 news items (or all available if there are fewer than 45) that have the highest impact on global investment and macroeconomy.
+    2. Select UP TO {candidate_limit} news items (or all available if there are fewer than {candidate_limit}) that have the highest impact on global investment and macroeconomy.{dedup_block}
     3. Output ONLY the selected item IDs as a JSON array. Do not translate or summarize yet.
     """
     
@@ -84,7 +94,7 @@ def run_ai_analysis(news_items):
     
     stage2_prompt = f"""
     You are an expert financial and political analyst.
-    From the provided {len(stage2_inputs)} news items, select UP TO 30 most critical items (or all if there are fewer than 30) for global investors.
+    From the provided {len(stage2_inputs)} news items, select UP TO {target_count} most critical items (or all if there are fewer than {target_count}) for global investors.{dedup_block}
     
     For each of the final items:
     1. Identify the primary country.
@@ -92,7 +102,7 @@ def run_ai_analysis(news_items):
     3. Summarize the core content into Korean strictly focusing on Economy/Investment impact.
        CRITICAL: 문체는 반드시 '한다', '했다', '이다' 등 평어체(한다체)로 작성할 것. '합니다', '했습니다' 등 높임말 절대 사용 금지.
        CRITICAL: 요약 내용 맨 마지막 줄에는 반드시 "출처: [매체명]" 형식으로 원본 뉴스 출처를 기재할 것.
-    4. Categorize each item as either 'Economy' or 'Diplomacy/Politics'. Select UP TO 30 items total (or all available) based purely on their overall importance, regardless of category ratio.
+    4. Categorize each item as either 'Economy' or 'Diplomacy/Politics'. Select UP TO {target_count} items total (or all available) based purely on their overall importance, regardless of category ratio.
     5. OUTPUT ORDER: You MUST return the final_news array strictly ordered by their importance and impact on international economy and investment, from MOST important (index 0) to LEAST important.
     """
     

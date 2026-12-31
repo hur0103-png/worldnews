@@ -31,7 +31,9 @@ app.add_middleware(
 )
 
 import threading
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
+
+KST = timezone(timedelta(hours=9))
 
 @app.on_event("startup")
 def on_startup():
@@ -46,7 +48,7 @@ def on_startup():
     
     # Auto-fetch on startup if no news exists for today
     try:
-        today_str = datetime.now().strftime('%Y-%m-%d')
+        today_str = datetime.now(KST).strftime('%Y-%m-%d')
         today_news = database.get_news_by_date(today_str)
         if not today_news:
             print(f"[{datetime.now()}] No news found for today ({today_str}). Starting automatic catch-up fetch...")

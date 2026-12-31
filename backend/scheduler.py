@@ -4,7 +4,9 @@ import database
 import progress
 import crawler
 import ai_agent
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
+
+KST = timezone(timedelta(hours=9))
 
 import threading
 is_running = False
@@ -26,10 +28,28 @@ def run_news_pipeline():
         progress.update_progress(percent=5, message="전 세계 48개 매체에서 실시간 속보 수집 중...", time_remaining=145)
         raw_news = crawler.fetch_latest_news()
         print(f"Fetched {len(raw_news)} raw news items.")
-        
+
+        # Filter out URLs already collected in the last 2 days
+        today_str = datetime.now(KST).strftime('%Y-%m-%d')
+        existing_today = database.get_news_by_date(today_str)
+        recent_urls = database.get_recent_urls(days=2)
+        filtered_news = [item for item in raw_news if item.get('original_url', '') not in recent_urls]
+        print(f"Filtered new items: {len(filtered_news)} (existing today: {len(existing_today)}).")
+
+        if not filtered_news:
+            progress.update_progress(percent=100, message="새로운 속보가 없어 기존 뉴스를 유지합니다.", time_remaining=0)
+            return
+
+        existing_titles = [item.get('original_title', '') for item in existing_today if item.get('original_title')]
+        target_count = 15 if existing_today else 30
+
         # 2. Process with Gemini
         progress.update_progress(percent=15, message="AI가 가장 파급력 높은 뉴스를 선별 중...", time_remaining=130)
-        processed_news = ai_agent.run_ai_analysis(raw_news)
+        processed_news = ai_agent.run_ai_analysis(
+            filtered_news,
+            existing_titles=existing_titles,
+            target_count=target_count
+        )
         print(f"Processed {len(processed_news)} news items via Gemini.")
         
         # 3. Save to database

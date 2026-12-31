@@ -1,6 +1,11 @@
 import sqlite3
 import os
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
+
+KST = timezone(timedelta(hours=9))
+
+def now_kst():
+    return datetime.now(KST)
 
 try:
     import psycopg2
@@ -78,9 +83,28 @@ def init_db():
     conn.commit()
     conn.close()
 
+def get_recent_urls(days=2):
+    conn = get_connection()
+    cutoff = (now_kst() - timedelta(days=days)).strftime('%Y-%m-%d')
+    cursor = execute_query(conn, """
+        SELECT original_url FROM news
+        WHERE substr(created_at, 1, 10) >= ?
+    """, (cutoff,), is_select=True)
+    rows = cursor.fetchall()
+    conn.close()
+    return {row['original_url'] for row in rows if row['original_url']}
+
 def insert_news(news_list):
+    if not news_list:
+        return
+    existing_urls = get_recent_urls(days=2)
     conn = get_connection()
     for item in news_list:
+        url = item.get('original_url', '')
+        if url and url in existing_urls:
+            continue
+        if url:
+            existing_urls.add(url)
         execute_query(conn, """
             INSERT INTO news (original_title, original_url, translated_title, summary, category, published_date, created_at, impact_analysis)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -91,7 +115,7 @@ def insert_news(news_list):
             item.get('summary', ''),
             item.get('category', ''),
             item.get('published_date', ''),
-            datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+            now_kst().strftime('%Y-%m-%d %H:%M:%S'),
             item.get('impact_analysis', '')
         ))
     conn.commit()
