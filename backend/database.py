@@ -33,7 +33,22 @@ def _ensure_sqlite_table(conn):
                 category TEXT NOT NULL,
                 published_date TEXT NOT NULL,
                 created_at TEXT NOT NULL,
-                impact_analysis TEXT DEFAULT ''
+                impact_analysis TEXT DEFAULT '',
+                region TEXT DEFAULT 'global'
+            )
+        """)
+        cur.execute("PRAGMA table_info(news)")
+        cols = [r[1] for r in cur.fetchall()]
+        if 'region' not in cols:
+            cur.execute("ALTER TABLE news ADD COLUMN region TEXT DEFAULT 'global'")
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS weekly_briefings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                week_start TEXT NOT NULL,
+                week_end TEXT NOT NULL,
+                global_summary TEXT NOT NULL,
+                korea_summary TEXT NOT NULL,
+                created_at TEXT NOT NULL
             )
         """)
         conn.commit()
@@ -67,6 +82,7 @@ def execute_query(conn, query, params=(), is_select=False):
 
 def init_db():
     conn = get_connection()
+    is_pg = not isinstance(conn, sqlite3.Connection)
     execute_query(conn, """
         CREATE TABLE IF NOT EXISTS news (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -77,27 +93,54 @@ def init_db():
             category TEXT NOT NULL,
             published_date TEXT NOT NULL,
             created_at TEXT NOT NULL,
-            impact_analysis TEXT DEFAULT ''
+            impact_analysis TEXT DEFAULT '',
+            region TEXT DEFAULT 'global'
+        )
+    """)
+    if is_pg:
+        execute_query(conn, "ALTER TABLE news ADD COLUMN IF NOT EXISTS region TEXT DEFAULT 'global'")
+    else:
+        cur = conn.cursor()
+        cur.execute("PRAGMA table_info(news)")
+        cols = [r[1] for r in cur.fetchall()]
+        if 'region' not in cols:
+            cur.execute("ALTER TABLE news ADD COLUMN region TEXT DEFAULT 'global'")
+
+    execute_query(conn, """
+        CREATE TABLE IF NOT EXISTS weekly_briefings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            week_start TEXT NOT NULL,
+            week_end TEXT NOT NULL,
+            global_summary TEXT NOT NULL,
+            korea_summary TEXT NOT NULL,
+            created_at TEXT NOT NULL
         )
     """)
     conn.commit()
     conn.close()
 
-def get_recent_urls(days=2):
+def get_recent_urls(days=2, region=None):
     conn = get_connection()
     cutoff = (now_kst() - timedelta(days=days)).strftime('%Y-%m-%d')
-    cursor = execute_query(conn, """
-        SELECT original_url FROM news
-        WHERE substr(created_at, 1, 10) >= ?
-    """, (cutoff,), is_select=True)
+    if region:
+        cursor = execute_query(conn, """
+            SELECT original_url FROM news
+            WHERE substr(created_at, 1, 10) >= ?
+              AND COALESCE(region, 'global') = ?
+        """, (cutoff, region), is_select=True)
+    else:
+        cursor = execute_query(conn, """
+            SELECT original_url FROM news
+            WHERE substr(created_at, 1, 10) >= ?
+        """, (cutoff,), is_select=True)
     rows = cursor.fetchall()
     conn.close()
     return {row['original_url'] for row in rows if row['original_url']}
 
-def insert_news(news_list):
+def insert_news(news_list, region='global'):
     if not news_list:
         return
-    existing_urls = get_recent_urls(days=2)
+    existing_urls = get_recent_urls(days=2, region=region)
     conn = get_connection()
     for item in news_list:
         url = item.get('original_url', '')
@@ -106,8 +149,8 @@ def insert_news(news_list):
         if url:
             existing_urls.add(url)
         execute_query(conn, """
-            INSERT INTO news (original_title, original_url, translated_title, summary, category, published_date, created_at, impact_analysis)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO news (original_title, original_url, translated_title, summary, category, published_date, created_at, impact_analysis, region)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             item.get('original_title', ''),
             item.get('original_url', ''),
@@ -116,29 +159,71 @@ def insert_news(news_list):
             item.get('category', ''),
             item.get('published_date', ''),
             now_kst().strftime('%Y-%m-%d %H:%M:%S'),
-            item.get('impact_analysis', '')
+            item.get('impact_analysis', ''),
+            region
         ))
     conn.commit()
     conn.close()
 
-def get_news_by_date(date_str):
+def get_news_by_date(date_str, region='global'):
     conn = get_connection()
     cursor = execute_query(conn, """
         SELECT * FROM news 
         WHERE substr(created_at, 1, 10) = ?
+          AND COALESCE(region, 'global') = ?
         ORDER BY id DESC
-    """, (date_str,), is_select=True)
+    """, (date_str, region), is_select=True)
     rows = cursor.fetchall()
     conn.close()
     return [dict(row) for row in rows]
 
-def get_available_dates():
+def get_available_dates(region='global'):
     conn = get_connection()
     cursor = execute_query(conn, """
         SELECT DISTINCT substr(created_at, 1, 10) as date
         FROM news
+        WHERE COALESCE(region, 'global') = ?
         ORDER BY date DESC
-    """, is_select=True)
+    """, (region,), is_select=True)
     rows = cursor.fetchall()
     conn.close()
     return [row['date'] for row in rows]
+
+def get_news_range(start_date, end_date, region='global'):
+    conn = get_connection()
+    cursor = execute_query(conn, """
+        SELECT substr(created_at, 1, 10) as date, translated_title, summary, category
+        FROM news
+        WHERE substr(created_at, 1, 10) >= ?
+          AND substr(created_at, 1, 10) <= ?
+          AND COALESCE(region, 'global') = ?
+        ORDER BY created_at DESC, id DESC
+    """, (start_date, end_date, region), is_select=True)
+    rows = cursor.fetchall()
+    conn.close()
+    return [dict(row) for row in rows]
+
+def save_weekly_briefing(week_start, week_end, global_summary, korea_summary):
+    conn = get_connection()
+    now_str = now_kst().strftime('%Y-%m-%d %H:%M:%S')
+    execute_query(conn, """
+        DELETE FROM weekly_briefings
+        WHERE week_start = ? AND week_end = ?
+    """, (week_start, week_end))
+    execute_query(conn, """
+        INSERT INTO weekly_briefings (week_start, week_end, global_summary, korea_summary, created_at)
+        VALUES (?, ?, ?, ?, ?)
+    """, (week_start, week_end, global_summary, korea_summary, now_str))
+    conn.commit()
+    conn.close()
+
+def get_weekly_briefings(limit=12):
+    conn = get_connection()
+    cursor = execute_query(conn, """
+        SELECT * FROM weekly_briefings
+        ORDER BY week_end DESC, id DESC
+        LIMIT ?
+    """, (limit,), is_select=True)
+    rows = cursor.fetchall()
+    conn.close()
+    return [dict(row) for row in rows]

@@ -71,26 +71,53 @@ GLOBAL_RSS_FEEDS = [
     "https://news.un.org/feed/subscribe/en/news/all/rss.xml",
 ]
 
+
+KOREA_RSS_FEEDS = [
+    # 연합뉴스
+    "https://www.yna.co.kr/rss/news.xml",
+    "https://www.yna.co.kr/rss/economy.xml",
+    "https://www.yna.co.kr/rss/politics.xml",
+    "https://www.yna.co.kr/rss/society.xml",
+    # 한국경제
+    "https://www.hankyung.com/feed/all-news",
+    "https://www.hankyung.com/feed/economy",
+    "https://www.hankyung.com/feed/realestate",
+    "https://www.hankyung.com/feed/politics",
+    # 조선일보
+    "https://www.chosun.com/arc/outboundfeeds/rss/category/economy/?outputType=xml",
+    "https://www.chosun.com/arc/outboundfeeds/rss/category/politics/?outputType=xml",
+    # 동아일보
+    "https://rss.donga.com/economy.xml",
+    "https://rss.donga.com/politics.xml",
+    # 한겨레
+    "https://www.hani.co.kr/rss/economy/",
+    "https://www.hani.co.kr/rss/politics/",
+    # SBS
+    "https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=02&plink=RSSREADER",
+    "https://news.sbs.co.kr/news/SectionRssFeed.do?sectionId=01&plink=RSSREADER",
+]
+
 async def fetch_feed(session, url):
     try:
-        # Timeout set to 10 seconds per feed so one slow server doesn't hang us
-        async with session.get(url, timeout=10) as response:
+        headers = {"User-Agent": "Mozilla/5.0"}
+        async with session.get(url, timeout=10, headers=headers) as response:
             if response.status == 200:
-                text = await response.text()
+                text = await response.text(errors="replace")
                 return text
-    except Exception as e:
-        # Silently ignore connection errors to prevent log spam
+    except Exception:
         pass
     return None
 
-async def fetch_all_feeds_async():
+async def fetch_all_feeds_async(feed_list):
     async with aiohttp.ClientSession() as session:
-        tasks = [fetch_feed(session, url) for url in GLOBAL_RSS_FEEDS]
+        tasks = [fetch_feed(session, url) for url in feed_list]
         results = await asyncio.gather(*tasks)
         return results
 
-def fetch_latest_news():
-    print(f"Fetching from {len(GLOBAL_RSS_FEEDS)} global media sources asynchronously...")
+def fetch_latest_news(region='global'):
+    feed_list = KOREA_RSS_FEEDS if region == 'korea' else GLOBAL_RSS_FEEDS
+    per_feed_limit = 15 if region == 'korea' else 10
+    print(f"Fetching from {len(feed_list)} {region} media sources asynchronously...")
     
     # Try to get existing event loop, otherwise run directly (safe for background threads)
     try:
@@ -101,7 +128,7 @@ def fetch_latest_news():
     except RuntimeError:
         pass
 
-    xml_results = asyncio.run(fetch_all_feeds_async())
+    xml_results = asyncio.run(fetch_all_feeds_async(feed_list))
     
     news_items = []
     success_count = 0
@@ -113,7 +140,7 @@ def fetch_latest_news():
         success_count += 1
         feed = feedparser.parse(xml)
         # Fetch top 10 from each successful feed to cap around 400-500 max
-        for entry in feed.entries[:10]:
+        for entry in feed.entries[:per_feed_limit]:
             title = entry.get("title", "")
             link = entry.get("link", "")
             published = entry.get("published", "")
@@ -121,6 +148,8 @@ def fetch_latest_news():
             try:
                 if published:
                     pub_dt = email.utils.parsedate_to_datetime(published)
+                    if pub_dt.tzinfo is None:
+                        pub_dt = pub_dt.replace(tzinfo=timezone.utc)
                     now = datetime.now(timezone.utc)
                     if now - pub_dt > timedelta(hours=36):
                         continue
